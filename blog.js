@@ -1,10 +1,9 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, addDoc, getDocs, query, orderBy, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+import { getFirestore, collection, addDoc, getDocs, query, orderBy, doc, getDoc, setDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDLt2VNPjnC6kmmS9txFm3VApgO4aJetT8",
+  apiKey: "AIzaSyDLt2VNPjnC6kmmS9txFm3VApg04aJetT8",
   authDomain: "grayson-ram-battalion.firebaseapp.com",
   projectId: "grayson-ram-battalion",
   storageBucket: "grayson-ram-battalion.firebasestorage.app",
@@ -14,7 +13,7 @@ const firebaseConfig = {
 };
 
 const configured = !Object.values(firebaseConfig).some(v => String(v).startsWith("YOUR_"));
-let auth, db, storage, currentUser = null, currentRole = "viewer";
+let auth, db, currentUser = null, currentRole = "viewer";
 
 function getCurrentPageKey() {
   const params = new URLSearchParams(location.search);
@@ -23,11 +22,19 @@ function getCurrentPageKey() {
   return location.pathname.split("/").pop();
 }
 
+function isSafeHttpUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 if (configured) {
   const app = initializeApp(firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app);
-  storage = getStorage(app);
 
   onAuthStateChanged(auth, async user => {
     currentUser = user;
@@ -50,6 +57,8 @@ if (configured) {
 
     const status = document.getElementById("authStatus");
     if (status) status.textContent = user ? `Signed in as ${user.email} (${currentRole})` : "Not signed in.";
+
+    loadPosts();
   });
 
   loadPosts();
@@ -94,19 +103,42 @@ window.signOutUser = async () => {
 
 window.publishPost = async () => {
   if (!currentUser || !["admin", "cadre", "s5"].includes(currentRole)) return alert("You do not have posting permission.");
-  const title = document.getElementById("postTitle").value.trim(), body = document.getElementById("postBody").value.trim();
+  const title = document.getElementById("postTitle").value.trim();
+  const body = document.getElementById("postBody").value.trim();
+  const imageUrl = (document.getElementById("postImageUrl")?.value || "").trim();
   if (!title || !body) return alert("Add a title and post text first.");
-  const files = [...document.getElementById("postFiles").files], attachments = [];
-  for (const file of files) {
-    const path = `posts/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`, r = ref(storage, path);
-    await uploadBytes(r, file);
-    attachments.push({ name: file.name, url: await getDownloadURL(r), type: file.type });
+  if (imageUrl && !isSafeHttpUrl(imageUrl)) return alert("Enter a valid http:// or https:// image URL.");
+
+  try {
+    const attachments = imageUrl ? [{ name: "Post image", url: imageUrl, type: "image/*" }] : [];
+    await addDoc(collection(db, "posts"), {
+      title,
+      body,
+      imageUrl: imageUrl || "",
+      page: getCurrentPageKey(),
+      attachments,
+      author: currentUser.email,
+      createdAt: serverTimestamp()
+    });
+    document.getElementById("postTitle").value = "";
+    document.getElementById("postBody").value = "";
+    if (document.getElementById("postImageUrl")) document.getElementById("postImageUrl").value = "";
+    if (document.getElementById("postFiles")) document.getElementById("postFiles").value = "";
+    loadPosts();
+  } catch (e) {
+    alert("Could not publish post: " + e.message);
   }
-  await addDoc(collection(db, "posts"), { title, body, page: getCurrentPageKey(), attachments, author: currentUser.email, createdAt: serverTimestamp() });
-  document.getElementById("postTitle").value = "";
-  document.getElementById("postBody").value = "";
-  document.getElementById("postFiles").value = "";
-  loadPosts();
+};
+
+window.deletePost = async postId => {
+  if (!currentUser || !["admin", "cadre", "s5"].includes(currentRole)) return alert("You do not have permission to delete posts.");
+  if (!confirm("Delete this post?")) return;
+  try {
+    await deleteDoc(doc(db, "posts", postId));
+    loadPosts();
+  } catch (e) {
+    alert("Could not delete post: " + e.message);
+  }
 };
 
 window.setRole = async () => {
@@ -146,23 +178,44 @@ async function loadPosts() {
       meta.className = "text-xs text-stone-400 mt-4";
       meta.textContent = `Posted by ${p.author || "Staff"}`;
       card.append(h, body);
+
+      if (p.imageUrl && isSafeHttpUrl(p.imageUrl)) {
+        const img = document.createElement("img");
+        img.src = p.imageUrl;
+        img.alt = p.title || "Post image";
+        img.className = "mt-3 rounded-xl max-h-80 w-full object-cover";
+        card.append(img);
+      }
+
       (p.attachments || []).forEach(a => {
+        if (!a?.url || !isSafeHttpUrl(a.url)) return;
         const link = document.createElement("a");
         link.href = a.url;
         link.target = "_blank";
         link.rel = "noopener";
         link.className = "block text-grayson-green underline mt-3";
-        link.textContent = `Open attachment: ${a.name}`;
+        link.textContent = `Open attachment: ${a.name || "Attachment"}`;
         card.append(link);
-        if (a.type?.startsWith("image/")) {
+        if (a.type?.startsWith("image/") && a.url !== p.imageUrl) {
           const img = document.createElement("img");
           img.src = a.url;
-          img.alt = a.name;
-          img.className = "mt-3 rounded-xl max-h-80 object-cover";
+          img.alt = a.name || "Attachment image";
+          img.className = "mt-3 rounded-xl max-h-80 w-full object-cover";
           card.append(img);
         }
       });
+
       card.append(meta);
+
+      if (currentUser && ["admin", "cadre", "s5"].includes(currentRole)) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "mt-4 text-sm text-red-700 border border-red-300 rounded-lg px-3 py-1.5 hover:bg-red-50";
+        delBtn.textContent = "Delete post";
+        delBtn.onclick = () => window.deletePost(d.id);
+        card.append(delBtn);
+      }
+
       box.append(card);
     });
     if (!box.children.length) box.innerHTML = '<div class="card p-6 md:col-span-2"><p class="text-stone-500">No posts yet. Check back for updates.</p></div>';
