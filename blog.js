@@ -4,7 +4,7 @@ import { getFirestore, collection, addDoc, getDocs, query, orderBy, doc, getDoc,
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDLt2VNPjnC6kmmS9txFm3VApg04aJetT8",
+  apiKey: "AIzaSyDLt2VNPjnC6kmmS9txFm3VApgO4aJetT8",
   authDomain: "grayson-ram-battalion.firebaseapp.com",
   projectId: "grayson-ram-battalion",
   storageBucket: "grayson-ram-battalion.firebasestorage.app",
